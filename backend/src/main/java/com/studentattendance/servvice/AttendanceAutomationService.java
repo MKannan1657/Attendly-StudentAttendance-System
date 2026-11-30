@@ -1,0 +1,228 @@
+
+package com.studentattendance.service;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import org.springframework.stereotype.Service;
+
+import com.studentattendance.model.AttendanceRecord;
+import com.studentattendance.model.Holiday;
+import com.studentattendance.model.Student;
+import com.studentattendance.repo.AttendanceRepository;
+import com.studentattendance.repo.HolidayRepository;
+import com.studentattendance.repo.StudentRepository;
+
+@Service
+public class AttendanceAutomationService {
+
+    private static final ZoneId INDIA_ZONE =
+            ZoneId.of("Asia/Kolkata");
+
+    private final AttendanceRepository attendanceRepository;
+    private final HolidayRepository holidayRepository;
+    private final StudentRepository studentRepository;
+
+    public AttendanceAutomationService(
+            AttendanceRepository attendanceRepository,
+            HolidayRepository holidayRepository,
+            StudentRepository studentRepository) {
+
+        this.attendanceRepository = attendanceRepository;
+        this.holidayRepository = holidayRepository;
+        this.studentRepository = studentRepository;
+    }
+
+    // Check whether a date is a working day
+    public boolean isWorkingDay(LocalDate date) {
+
+        Holiday calendarEntry = holidayRepository
+                .findByDate(date)
+                .orElse(null);
+
+        if (calendarEntry != null &&
+                "HOLIDAY".equalsIgnoreCase(calendarEntry.getType())) {
+            return false;
+        }
+
+        // Only selected Saturdays are working days
+        if (date.getDayOfWeek() == DayOfWeek.SATURDAY) {
+            return calendarEntry != null &&
+                    "WORKING_SATURDAY".equalsIgnoreCase(
+                            calendarEntry.getType());
+        }
+
+        // Sundays are always non-working days
+        if (date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            return false;
+        }
+
+        // Monday to Friday are working days unless declared holidays
+        return true;
+    }
+
+    // Find the most recent previous working day with attendance
+    private LocalDate findPreviousAttendanceDate(LocalDate date) {
+
+        LocalDate previousDate = date.minusDays(1);
+
+        while (!previousDate.isBefore(date.minusYears(1))) {
+
+            if (isWorkingDay(previousDate)) {
+
+                List<AttendanceRecord> records =
+                        attendanceRepository.findByDate(previousDate);
+
+                if (!records.isEmpty()) {
+                    return previousDate;
+                }
+            }
+
+            previousDate = previousDate.minusDays(1);
+        }
+
+        return null;
+    }
+
+    // Generate attendance without overwriting existing records
+    public synchronized int generateAttendance(LocalDate date) {
+
+        LocalDate today = LocalDate.now(INDIA_ZONE);
+
+        if (date == null || date.isAfter(today)) {
+            return 0;
+        }
+
+        if (!isWorkingDay(date)) {
+            return 0;
+        }
+
+        List<AttendanceRecord> existingRecords =
+                attendanceRepository.findByDate(date);
+
+        Set<String> alreadyMarked = new HashSet<>();
+
+        for (AttendanceRecord record : existingRecords) {
+            alreadyMarked.add(record.getStudentId());
+        }
+
+        LocalDate previousDate = findPreviousAttendanceDate(date);
+
+        if (previousDate == null) {
+            return 0;
+        }
+
+        List<AttendanceRecord> previousRecords =
+                attendanceRepository.findByDate(previousDate);
+
+        List<Student> activeStudents = studentRepository.findAll()
+                .stream()
+                .filter(Student::isActive)
+                .toList();
+
+        int generatedCount = 0;
+
+        for (Student student : activeStudents) {
+
+            // Never overwrite an existing attendance record
+            if (alreadyMarked.contains(student.getId())) {
+                continue;
+            }
+
+            AttendanceRecord previousRecord = previousRecords.stream()
+                    .filter(record ->
+                            student.getId().equals(record.getStudentId()))
+                    .findFirst()
+                    .orElse(null);
+
+            // Do not invent attendance without previous history
+            if (previousRecord == null ||
+                    previousRecord.getStatus() == null) {
+                continue;
+            }
+
+            AttendanceRecord newRecord = new AttendanceRecord();
+
+            newRecord.setStudentId(student.getId());
+            newRecord.setStudentName(student.getName());
+            newRecord.setRollNumber(student.getRollNumber());
+            newRecord.setDate(date);
+            newRecord.setStatus(previousRecord.getStatus());
+
+            newRecord.setNote(
+                    "Automatically carried forward from " + previousDate
+            );
+
+            newRecord.setAutoGenerated(true);
+
+            attendanceRepository.save(newRecord);
+
+            alreadyMarked.add(student.getId());
+            generatedCount++;
+        }
+
+        return generatedCount;
+    }
+
+    // Recover missed attendance dates after server restart
+    public synchronized int recoverMissedAttendance() {
+
+        LocalDate today = LocalDate.now(INDIA_ZONE);
+
+        List<AttendanceRecord> allRecords =
+                attendanceRepository.findAll();
+
+        // Find the latest attendance date that is not in the future
+        LocalDate latestDate = allRecords.stream()
+                .map(AttendanceRecord::getDate)
+                .filter(date -> date != null)
+                .filter(date -> !date.isAfter(today))
+                .max(LocalDate::compareTo)
+                .orElse(null);
+
+        // Without any previous attendance, there is nothing to copy
+        if (latestDate == null) {
+            System.out.println(
+                    "Attendance recovery skipped: no previous attendance found."
+            );
+            return 0;
+        }
+
+        int totalGenerated = 0;
+
+        System.out.println(
+                "Starting attendance recovery from "
+                + latestDate + " to " + today
+        );
+
+        // Process dates sequentially, including today
+        LocalDate currentDate = latestDate;
+
+        while (!currentDate.isAfter(today)) {
+
+            int generated = generateAttendance(currentDate);
+
+            totalGenerated += generated;
+
+            if (isWorkingDay(currentDate)) {
+                System.out.println(
+                        "Recovery checked: " + currentDate
+                        + " | Records generated: " + generated
+                );
+            }
+
+            currentDate = currentDate.plusDays(1);
+        }
+
+        System.out.println(
+                "Attendance recovery completed. Total records generated: "
+                + totalGenerated
+        );
+
+        return totalGenerated;
+    }
+}
