@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { LayoutDashboard, Users, ClipboardCheck, ChartNoAxesCombined, Download, Search, Plus, Bell, GraduationCap, CalendarDays, CheckCircle2, XCircle, Clock3, Menu, RefreshCw, Pencil, Trash2, AlertTriangle, ChevronRight, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
 
-const API = 'http://localhost:8080/api'
+const API = 'https://attendly-backend-2s02.onrender.com/api'
 const today = () => new Date().toLocaleDateString('en-CA')
 
 // Kept in memory only; cleared when the page is refreshed.
