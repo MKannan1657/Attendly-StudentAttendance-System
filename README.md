@@ -1,5 +1,9 @@
 # Attendly – Student Attendance Management System
 
+🚀 **Live Demo:** https://attendly-student-attendance-system.vercel.app/
+
+A web-based student attendance management system designed to simplify attendance tracking, student management, and reporting.
+
 **A Smart and Automated Student Attendance Management System built with React, Spring Boot, and MongoDB.**
 
 Attendly is a web-based application designed to simplify student attendance management in educational institutions. It provides separate Admin and Staff access, student management, attendance tracking, automated attendance recovery, holiday management, and dashboard analytics.
